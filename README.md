@@ -15,7 +15,7 @@
 
 ## Install and try it
 
-1. Download the [latest installable ZIP](versions/v0.47/toon_render-0.47.14.zip). Keep it zipped.
+1. Download the [latest installable ZIP](https://github.com/jairoGD/toon-render/releases/download/v0.47.14/toon_render-0.47.14.zip). Keep it zipped.
 2. Install the ZIP with Blender's add-on installer and enable **Toon Render**.
 3. In **Render Properties**, select **Toon Render** as the render engine.
 4. Create a Toon material in **Material Properties**, open the **Toon Shader Editor**, and start connecting nodes. Lighting and post effects are available in the corresponding Light and World properties.
