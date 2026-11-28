@@ -6,8 +6,8 @@
 
 ## What it offers
 
-- **A dedicated Toon Shader Editor:** build materials with Toon Surface, Shader to RGB, Shadow Mask, image textures, color ramps, normal maps, Fresnel, Z Depth, proximity masks, UV mapping, flipbooks, and other nodes.
-- **Lighting you can shape:** toon material controls, world ambient lighting, per-light shadows, and cascaded shadows for Sun lights.
+- **A dedicated Shader Editor:** build materials with Toon Surface, Shader to RGB, Shadow Mask, image textures, color ramps, normal maps, Fresnel, Z Depth, proximity masks, UV mapping, flipbooks, and other nodes.
+- **Lighting you can shape:** material controls, world ambient lighting, per-light shadows, and cascaded shadows for Sun lights.
 - **Outlines and post-processing:** stack line art, mosaic, color adjustment, bloom, ambient occlusion/cavity, and color transmission effects.
 - **Viewport and final rendering:** preview the look while working, then render with the same engine.
 - **Panoramic cameras:** equirectangular and fisheye-equisolid rendering, including panoramic viewport support.
@@ -18,7 +18,7 @@
 1. Download the [latest installable ZIP](https://github.com/jairoGD/toon-render/releases/download/v0.47.14/toon_render-0.47.14.zip). Keep it zipped.
 2. Install the ZIP with Blender's add-on installer and enable **Toon Render**.
 3. In **Render Properties**, select **Toon Render** as the render engine.
-4. Create a Toon material in **Material Properties**, open the **Toon Shader Editor**, and start connecting nodes. Lighting and post effects are available in the corresponding Light and World properties.
+4. Create a material in **Material Properties**, open the **Toon Shader Editor**, and start connecting nodes. Lighting and post effects are available in the corresponding Light and World properties.
 
 The add-on lives in [`toon_render/`](toon_render/). The installable ZIP includes that package under the same folder name.
 
