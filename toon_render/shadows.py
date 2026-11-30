@@ -336,6 +336,14 @@ def render_shadow_maps(engine, depsgraph, camera_view, camera_projection,
         light_index += 1
         if light_index == 4:
             break
+    if not sources:
+        if viewport:
+            for key in list(engine._viewport_shadow_buffers):
+                old = engine._viewport_shadow_buffers.pop(key)
+                if isinstance(old, tuple):
+                    for offscreen in old:
+                        offscreen.free()
+        return {}, []
     casters = [item for queues in priority_queues.values()
                for queue in queues for item in queue if item[-2]]
     # A panorama draws several camera directions in one viewport frame. Point
@@ -359,8 +367,6 @@ def render_shadow_maps(engine, depsgraph, camera_view, camera_projection,
                 if isinstance(old, tuple):
                     for offscreen in old:
                         offscreen.free()
-    if not sources:
-        return {}, []
     if not casters:
         return {}, []
     if (reusable_casters and all(obj.data.type in {'POINT', 'SPOT'}

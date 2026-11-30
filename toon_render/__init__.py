@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Toon Render",
     "author": "Toon Render contributors",
-    "version": (0, 47, 14),
+    "version": (0, 47, 17),
     "blender": (4, 5, 0),
     "location": "Render Properties > Render Engine; Material Properties; Light Properties; World > Toon Render Post Processing",
     "description": "Raster renderer with Toon materials, per-light shadows and screen-space post effects",
@@ -1534,6 +1534,30 @@ def _needs_frame_rebuild(obj):
     return any(modifier.type not in static_modifiers for modifier in source.modifiers)
 
 
+def _deformed_meshes_affected_by_rigs(scene, dynamic_keys, armature_objects,
+                                     armature_data, shape_keys):
+    """Find cached meshes whose own deformers reference changed rig data."""
+    affected = set()
+    if not (armature_objects or armature_data or shape_keys):
+        return affected
+    for obj in scene.objects:
+        if obj.type != 'MESH' or obj.as_pointer() not in dynamic_keys:
+            continue
+        keys = obj.data.shape_keys
+        if keys and keys.as_pointer() in shape_keys:
+            affected.add(obj.as_pointer())
+            continue
+        for modifier in obj.modifiers:
+            if modifier.type != 'ARMATURE' or modifier.object is None:
+                continue
+            rig = modifier.object.original
+            if (rig.as_pointer() in armature_objects
+                    or rig.data.as_pointer() in armature_data):
+                affected.add(obj.as_pointer())
+                break
+    return affected
+
+
 def _material_surface(material):
     """Evaluate the small Toon Render graph for a material."""
     if material is None:
@@ -1647,6 +1671,7 @@ class ToonRenderEngine(bpy.types.RenderEngine):
         self._shaders = {}
         self._viewport_batches = {}
         self._viewport_batch_frames = {}
+        self._viewport_object_graphs = {}
         self._viewport_dynamic_keys = set()
         self._viewport_textures = {}
         self._material_graph_cache = {}
@@ -1666,8 +1691,10 @@ class ToonRenderEngine(bpy.types.RenderEngine):
         else:
             key = material.original.as_pointer()
             tree = material.toon_tree
+            original_tree = material.original.toon_tree
             signature = (tree.as_pointer() if tree else 0,
                          toon_nodes.tree_revision(tree),
+                         toon_nodes.tree_revision(original_tree),
                          material.toon_double_sided,
                          material.toon_unlit,
                          material.toon_cast_shadow,
@@ -2014,6 +2041,8 @@ class ToonRenderEngine(bpy.types.RenderEngine):
             for queue in queues:
                 for item in queue:
                     graph = item[5]
+                    if not graph.blur_sources:
+                        continue
                     group = (graph.object_pointer, graph.material_pointer)
                     groups.setdefault(group, []).append(item)
                     required.update((group[0], group[1], node_name)
@@ -2176,7 +2205,9 @@ class ToonRenderEngine(bpy.types.RenderEngine):
     def view_update(self, context, depsgraph):
         dirty_objects = set()
         dirty_meshes = set()
-        armature_changed = False
+        changed_armature_objects = set()
+        changed_armature_data = set()
+        changed_shape_keys = set()
         for update in depsgraph.updates:
             datablock = update.id
             if isinstance(datablock, bpy.types.Image):
@@ -2185,11 +2216,13 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                 if datablock.type == 'MESH' and update.is_updated_geometry:
                     dirty_objects.add(datablock.original.as_pointer())
                 elif datablock.type == 'ARMATURE':
-                    armature_changed = True
+                    changed_armature_objects.add(datablock.original.as_pointer())
             elif isinstance(datablock, bpy.types.Mesh):
                 dirty_meshes.add(datablock.original.as_pointer())
-            elif isinstance(datablock, (bpy.types.Armature, bpy.types.Key)):
-                armature_changed = True
+            elif isinstance(datablock, bpy.types.Armature):
+                changed_armature_data.add(datablock.original.as_pointer())
+            elif isinstance(datablock, bpy.types.Key):
+                changed_shape_keys.add(datablock.original.as_pointer())
             elif isinstance(datablock, bpy.types.NodeTree):
                 if datablock.bl_idname == 'ToonRenderNodeTree':
                     toon_nodes.invalidate_tree(datablock)
@@ -2204,8 +2237,10 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                 if obj.type == 'MESH' and obj.data.as_pointer() in dirty_meshes:
                     dirty_objects.add(obj.as_pointer())
                     full_rebuild_objects.add(obj.as_pointer())
-        if armature_changed:
-            dirty_objects.update(self._viewport_dynamic_keys)
+        dirty_objects.update(_deformed_meshes_affected_by_rigs(
+            context.scene, self._viewport_dynamic_keys,
+            changed_armature_objects, changed_armature_data,
+            changed_shape_keys))
         for key in dirty_objects:
             cached = self._viewport_batches.get(key)
             if key in full_rebuild_objects or cached is None or cached[2] is None:
@@ -2238,14 +2273,23 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                 face_transparent = [with_view_depth(item) for item in transparent]
                 face_transparent.sort(
                     key=lambda item: (item[6] == 'ADDITIVE', item[2]))
-                queues[priority] = ([with_view_depth(item) for item in opaque],
-                                    face_transparent)
+                # Opaque drawing never uses camera depth for ordering.
+                queues[priority] = (opaque, face_transparent)
             return queues
 
         priority_queues = {}
         frame_key = (depsgraph.scene_eval.frame_current,
                      depsgraph.scene_eval.frame_subframe) if viewport_cache else None
         seen_keys = set()
+        used_graph_keys = set()
+        frame_material_infos = {}
+
+        def material_info(material):
+            pointer = material.original.as_pointer() if material else 0
+            if pointer not in frame_material_infos:
+                frame_material_infos[pointer] = self._cached_material_info(material)
+            return frame_material_infos[pointer]
+
         for instance in depsgraph.object_instances:
             obj = instance.object
             if obj.type != 'MESH' or obj.hide_render:
@@ -2263,8 +2307,7 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                     self._viewport_dynamic_keys.discard(key)
                     self._viewport_batch_frames.pop(key, None)
             materials = [slot.material for slot in obj.material_slots]
-            material_infos = [self._cached_material_info(material)
-                              for material in materials]
+            material_infos = [material_info(material) for material in materials]
             material_graphs = [info[0] for info in material_infos]
             blur_graphs = [self._cached_blur_source(material, node_name)
                            for material, info in zip(materials, material_infos)
@@ -2297,16 +2340,31 @@ class ToonRenderEngine(bpy.types.RenderEngine):
             model = instance.matrix_world.copy()
             for slot, batch in cache[key][1]:
                 material = obj.material_slots[slot].material if slot < len(obj.material_slots) else None
-                graph, method, threshold, overlap, priority, double_sided, unlit, cast_shadow, receive_shadow = (
+                base_graph, method, threshold, overlap, priority, double_sided, unlit, cast_shadow, receive_shadow = (
                     material_graphs[slot] if slot < len(material_graphs)
-                    else self._cached_material_info(None)[0])
-                graph = copy.copy(graph)
-                graph.uniforms = graph.uniforms.copy()
-                if 'toon_object_color' in graph.uniforms:
-                    graph.uniforms['toon_object_color'] = tuple(obj.color)
-                graph.object_pointer = obj.original.as_pointer()
-                graph.material_pointer = material.original.as_pointer() if material else 0
-                item = (graph.code, material.original.as_pointer() if material else 0,
+                    else material_info(None)[0])
+                material_pointer = material.original.as_pointer() if material else 0
+                object_color = (tuple(obj.color)
+                                if 'toon_object_color' in base_graph.uniforms else None)
+                graph_key = (key, material_pointer)
+                if viewport_cache:
+                    used_graph_keys.add(graph_key)
+                prepared = (self._viewport_object_graphs.get(graph_key)
+                            if viewport_cache else None)
+                if (prepared is not None and prepared[0] is base_graph
+                        and prepared[1] == object_color):
+                    graph = prepared[2]
+                else:
+                    graph = copy.copy(base_graph)
+                    graph.uniforms = base_graph.uniforms.copy()
+                    if object_color is not None:
+                        graph.uniforms['toon_object_color'] = object_color
+                    graph.object_pointer = key
+                    graph.material_pointer = material_pointer
+                    if viewport_cache:
+                        self._viewport_object_graphs[graph_key] = (
+                            base_graph, object_color, graph)
+                item = (graph.code, material_pointer,
                         (view_matrix @ model.translation).z, model, batch,
                         graph, method, threshold, overlap, priority,
                         double_sided, unlit, cast_shadow, receive_shadow)
@@ -2320,6 +2378,8 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                 cache.pop(key, None)
                 self._viewport_dynamic_keys.discard(key)
                 self._viewport_batch_frames.pop(key, None)
+            for graph_key in self._viewport_object_graphs.keys() - used_graph_keys:
+                self._viewport_object_graphs.pop(graph_key, None)
         for opaque_queue, transparent_queue in priority_queues.values():
             opaque_queue.sort(key=lambda item: (item[0], item[1]))
             transparent_queue.sort(key=lambda item: (item[6] == 'ADDITIVE', item[2]))
@@ -2335,22 +2395,23 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                      for queues in priority_queues.values()
                      for queue in queues for item in queue
                      for specification in item[5].proximity_filters.values()}
-        materials = {material.as_pointer(): material for material in bpy.data.materials}
-        for queues in priority_queues.values():
-            for queue in queues:
-                for item in queue:
-                    graph = item[5]
-                    if not graph.blur_sources:
+        blur_items = [item for queues in priority_queues.values()
+                      for queue in queues for item in queue
+                      if item[5].blur_sources]
+        if blur_items:
+            materials = {material.as_pointer(): material
+                         for material in bpy.data.materials}
+            for item in blur_items:
+                graph = item[5]
+                material = materials.get(graph.material_pointer)
+                if not material or not material.toon_tree:
+                    continue
+                for node in material.toon_tree.nodes:
+                    if node.bl_idname != 'ToonBlurNode':
                         continue
-                    material = materials.get(graph.material_pointer)
-                    if not material or not material.toon_tree:
-                        continue
-                    for node in material.toon_tree.nodes:
-                        if node.bl_idname != 'ToonBlurNode':
-                            continue
-                        source_graph = self._cached_blur_source(material, node.name)
-                        receivers.update((graph.object_pointer, specification)
-                                         for specification in source_graph.proximity_filters.values())
+                    source_graph = self._cached_blur_source(material, node.name)
+                    receivers.update((graph.object_pointer, specification)
+                                     for specification in source_graph.proximity_filters.values())
         if not receivers:
             return {}
         buffers = {}
@@ -2460,6 +2521,7 @@ class ToonRenderEngine(bpy.types.RenderEngine):
         light_count, light_positions, light_colors, light_directions, light_inner = _scene_lights(depsgraph)
         ambient = _scene_ambient(depsgraph)
         camera_position = view_matrix.inverted().translation
+        view_projection = projection_matrix @ view_matrix
 
         def get_texture(kind, source):
             return toon_graph.gpu_texture(kind, source, textures)
@@ -2543,15 +2605,19 @@ class ToonRenderEngine(bpy.types.RenderEngine):
                                             shader.uniform_float(
                                                 f'shadow_shift_{light_index}_{cascade_index}',
                                                 shift)
+                        if not shadow_maps:
+                            for light_index in range(_MAX_LIGHTS):
+                                shader.uniform_int(
+                                    f'shadow_enabled_{light_index}', 0)
                         lit_shaders.add(shader_key)
-                    if graph.needs_lighting or graph.uses_shadow_mask:
+                    if shadow_maps and (graph.needs_lighting or graph.uses_shadow_mask):
                         for light_index in range(_MAX_LIGHTS):
                             shadow = shadow_maps.get(light_index) if receive_shadow else None
                             shader.uniform_int(f'shadow_enabled_{light_index}',
                                                2 if shadow and shadow[0] == 'POINT'
                                                 else 3 if shadow and shadow[0] == 'CASCADE'
                                                 else 1 if shadow else 0)
-                    shader.uniform_float('model_view_projection', projection_matrix @ view_matrix @ model)
+                    shader.uniform_float('model_view_projection', view_projection @ model)
                     shader.uniform_float('model_matrix', model)
                     try:
                         shader.uniform_float('view_matrix', view_matrix)
@@ -2659,21 +2725,42 @@ class ToonRenderEngine(bpy.types.RenderEngine):
         return ((priority_queues, proximity_buffers, blur_buffers)
                 if retain_proximity else priority_queues)
 
-    @staticmethod
-    def _visible_panorama_items(depsgraph, view_matrix, projection_matrix,
+    def _visible_panorama_items(self, depsgraph, view_matrix, projection_matrix,
                                 priority_queues):
         planes = shadows._frustum_planes(projection_matrix @ view_matrix)
-        bounds = {}
-        for instance in depsgraph.object_instances:
-            obj = instance.object
-            if obj.type != 'MESH':
-                continue
-            corners = obj.bound_box
-            if len(corners) != 8:
-                continue
-            local = [Vector(corner) for corner in corners]
-            center = sum(local, Vector()) / 8.0
-            bounds[obj.original.as_pointer()] = center, local
+        panorama_items = self._panorama_scene_items
+        spheres = (panorama_items.get('spheres')
+                   if panorama_items is not None else None)
+        if spheres is None:
+            bounds = {}
+            for instance in depsgraph.object_instances:
+                obj = instance.object
+                if obj.type != 'MESH':
+                    continue
+                corners = obj.bound_box
+                if len(corners) != 8:
+                    continue
+                local = [Vector(corner) for corner in corners]
+                bounds[obj.original.as_pointer()] = (
+                    sum(local, Vector()) / 8.0, local)
+            spheres = {}
+            for opaque, transparent in priority_queues.values():
+                for item in opaque + transparent:
+                    model = item[3]
+                    model_key = id(model)
+                    if model_key in spheres:
+                        continue
+                    sphere = bounds.get(item[5].object_pointer)
+                    if sphere is None:
+                        spheres[model_key] = None
+                        continue
+                    center, corners = sphere
+                    world_center = model @ center
+                    radius = max(((model @ corner) - world_center).length
+                                 for corner in corners)
+                    spheres[model_key] = (world_center, radius)
+            if panorama_items is not None:
+                panorama_items['spheres'] = spheres
 
         visibility = {}
 
@@ -2682,16 +2769,12 @@ class ToonRenderEngine(bpy.types.RenderEngine):
             model_key = id(model)
             if model_key in visibility:
                 return visibility[model_key]
-            sphere = bounds.get(item[5].object_pointer)
+            sphere = spheres.get(model_key)
             if sphere is None:
                 visibility[model_key] = True
                 return True
-            center, corners = sphere
-            world_center = model @ center
-            radius = max(((model @ corner) - world_center).length
-                         for corner in corners)
             visibility[model_key] = shadows._sphere_in_frustum(
-                world_center, radius, planes)
+                *sphere, planes)
             return visibility[model_key]
 
         return {priority: ([item for item in opaque if visible(item)],

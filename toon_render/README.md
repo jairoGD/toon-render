@@ -1,5 +1,38 @@
 # Toon Render — análise inicial
 
+## Pose Mode com rigs independentes (0.47.17)
+
+Atualizações de uma armature agora invalidam somente os buffers das malhas
+dinâmicas ligadas a ela por Armature modifier. Alterações de shape key atingem
+somente os meshes que usam aquela key. Atualizações diretas de geometria da
+malha continuam sendo tratadas normalmente. Isso reduz reconstruções inúteis
+ao posar uma cena com vários personagens independentes; o custo de deformar a
+malha realmente ligada ao rig permanece.
+
+## Preparação básica de objetos e materiais (0.47.16)
+
+O passe comum de renderização agora reutiliza o grafo preparado para cada par
+objeto/material enquanto o material e a cor do objeto permanecem iguais.
+Materiais compartilhados são consultados uma vez por coleta da cena. Alterações
+nos nodes invalidam o grafo correspondente. O ganho vale para câmeras comuns e
+panorâmicas, independentemente de sombras e pós-processamento.
+
+Um perfil sintético com 80 objetos e materiais separados mostrou que a coleta
+da cena custa mais CPU que a submissão dos 80 draws. Esta versão reduz o custo
+de preparação, mas ainda executa um draw por objeto/material.
+
+## Cenas panorâmicas com muitos objetos (0.47.15)
+
+Os limites espaciais de cada objeto agora são preparados uma vez por redesenho
+panorâmico e reutilizados nos testes das seis faces. Os itens opacos também
+reutilizam sua lista preparada; só os transparentes recalculam profundidade e
+ordem por face. Sem nodes de proximidade ou blur, as rotinas correspondentes
+evitam construir tabelas de materiais e grupos desnecessários. Sem luzes com
+sombra ativada, o passe de sombras retorna antes de percorrer os materiais que
+projetariam sombra. O passe de cor reutiliza a matriz vista-projeção por face e,
+quando não há mapas de sombra, inicializa os uniforms de sombra uma vez por
+shader em vez de repeti-los para cada objeto.
+
 ## Preparação única da cena panorâmica (0.47.14)
 
 Na viewport panorâmica, a lista de instâncias, materiais e batches agora é
@@ -938,7 +971,7 @@ do Outline sem filtro.
 
 Para testar na interface:
 
-1. Use o ZIP de instalação `toon_render-0.47.14.zip` na raiz do projeto. Desative
+1. Use o ZIP de instalação `toon_render-0.47.17.zip` na raiz do projeto. Desative
    a versão anterior antes de instalar a nova versão.
 2. Em Blender 4.5.9 ou 5.3, abra `Edit > Preferences > Add-ons > Install from Disk` e
    selecione o ZIP. Ative `Toon Render`.
