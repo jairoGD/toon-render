@@ -27,11 +27,29 @@ The following links refer to the user guide archived with the previous repositor
 
 ## Install and render
 
-1. Download the [latest installable ZIP](https://github.com/jairoGD/toon-render/raw/refs/heads/main/toon_render-0.47.17.zip). Keep it zipped. Do not use GitHub's **Code > Download ZIP** or the automatically generated source archive.
-2. Install the ZIP with Blender's add-on installer and enable **Toon Render**.
-3. In **Render Properties**, select **Toon Render** as the render engine.
-4. Select a mesh and create a material in **Material Properties**. Open the **Toon Shader Editor** to edit its nodes.
-5. Add a light, switch the 3D Viewport to **Rendered** shading for a preview, and press **F12** for a final image.
+### Installation
+
+1. On this GitHub repository, click the green **Code** button and select **Download ZIP**.
+2. Extract the downloaded repository archive (`toon-render-main.zip`). Open the extracted folder.
+3. Inside that folder, locate `toon_render-0.47.17.zip`. This is the actual Blender add-on package. **Do not extract this second ZIP.**
+4. In Blender, open **Edit > Preferences > Add-ons**.
+5. Open the drop-down menu in the upper-right corner and choose **Install from Disk**.
+6. Select `toon_render-0.47.17.zip` (the inner ZIP from step 3), install it, and enable **Toon Render**.
+
+```text
+toon-render-main.zip              ← extract this archive
+└── toon-render-main/
+    ├── README.md
+    └── toon_render-0.47.17.zip   ← install this ZIP in Blender
+```
+
+**Alternative:** Download the [installable ZIP directly](https://github.com/jairoGD/toon-render/raw/refs/heads/main/toon_render-0.47.17.zip) and skip steps 1–3. Do not extract that file before installing it.
+
+### Start rendering
+
+1. In **Render Properties**, select **Toon Render** as the render engine.
+2. Select a mesh and create a material in **Material Properties**. Open the **Toon Shader Editor** to edit its nodes.
+3. Add a light, switch the 3D Viewport to **Rendered** shading for a preview, and press **F12** for a final image.
 
 The [previous user guide](https://github.com/jairoGD/toon-render/blob/2b61567811414d211eb036737c89504ea2e99ad3/docs/USER_GUIDE.md) explains each step and maps the add-on's controls to Blender's panels.
 
