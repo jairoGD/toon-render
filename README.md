@@ -3,6 +3,7 @@
 **Toon Render** is a custom raster render engine for Blender, built for stylized and non-photorealistic images. It brings its own shader-node workflow, lighting and shadow controls, and screen-space effects into Blender's viewport and final render.
 
 **Compatibility:** Blender 4.5 and newer, including Blender 5.x. The current add-on version is **0.47.14**.
+<img width="1886" height="988" alt="shot" src="https://github.com/user-attachments/assets/1b4dafc0-d622-4e34-8dc0-ffab9c37004b" />
 
 ## Documentation
 
