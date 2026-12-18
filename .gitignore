@@ -1,9 +1,0 @@
-__pycache__/
-*.py[cod]
-*.log
-*.blend1
-.DS_Store
-Thumbs.db
-tests/smoke_*.png
-tests/smoke_*.exr
-tests/smoke_*.blend
